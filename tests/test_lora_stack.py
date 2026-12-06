@@ -7,7 +7,7 @@ ADAPTER_PATH = Path(__file__).parents[1] / "py" / "nodes" / "adapter.py"
 
 
 def load_apply_lora_stack(easy_cache):
-    tree = ast.parse(ADAPTER_PATH.read_text())
+    tree = ast.parse(ADAPTER_PATH.read_text(encoding="utf-8"))
     node = next(
         item for item in tree.body
         if isinstance(item, ast.ClassDef) and item.name == "applyLoraStack"
