@@ -63,7 +63,8 @@ def wait_for_chooser(id, images, mode, period=0.1):
 
         while id in node_data:
             node_info = node_data[id]
-            if node_info.get("cancelled", False):
+            # ComfyUI's Cancel (/interrupt) only sets a flag; stop waiting when it is set (#1056)
+            if node_info.get("cancelled", False) or mm.processing_interrupted():
                 cleanup_session_data(id)
                 raise ChooserCancelled("Manual selection cancelled")
 

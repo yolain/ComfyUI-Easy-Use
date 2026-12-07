@@ -1,5 +1,6 @@
 from server import PromptServer
 from aiohttp import web
+from comfy import model_management as mm
 import time
 import json
 
@@ -27,7 +28,8 @@ class Message:
     def waitForMessage(cls, id, period=0.1, asList=False):
         sid = str(id)
         while not (sid in cls.messages) and not ("-1" in cls.messages):
-            if cls.cancelled:
+            # Also stop on ComfyUI's Cancel (/interrupt), which only sets a flag (#1056)
+            if cls.cancelled or mm.processing_interrupted():
                 cls.cancelled = False
                 raise MessageCancelled()
             time.sleep(period)
