@@ -128,7 +128,7 @@ class RangeInt(io.ComfyNode):
                     vals = [e_start]
                 else:
                     if e_end_mode == "Inclusive":
-                        e_stop += 1
+                        e_stop += 1 if e_step > 0 else -1
                     vals = list(range(e_start, e_stop, e_step))
                 ranges.extend(vals)
                 range_sizes.append(len(vals))
@@ -181,11 +181,12 @@ class RangeFloat(io.ComfyNode):
     @staticmethod
     def _decimal_range(range_mode, start, stop, step, num_steps, inclusive):
         if range_mode == "step":
+            if step == 0:
+                yield float(start)
+                return
             ret_val = start
-            if inclusive:
-                stop = stop + step
             direction = 1 if step > 0 else -1
-            while (ret_val - stop) * direction < 0:
+            while (ret_val - stop) * direction < 0 or (inclusive and ret_val == stop):
                 yield float(ret_val)
                 ret_val += step
         elif range_mode == "num_steps":
