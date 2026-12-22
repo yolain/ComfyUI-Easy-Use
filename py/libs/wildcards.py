@@ -92,7 +92,9 @@ def process(text, seed=None):
                     b = r.group(1).strip()
                 else:
                     a = r.group(1).strip()
-                    b = r.group(3).strip()
+                    b = r.group(3)
+                    if b is not None:
+                        b = b.strip()
 
                 if r is not None:
                     if b is not None and is_numeric_string(a) and is_numeric_string(b):
