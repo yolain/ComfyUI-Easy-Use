@@ -195,7 +195,12 @@ class easySampler:
         device = comfy.model_management.get_torch_device()
         noise_device = 'cpu' if noise_device == 'CPU' else device
         latent_image = latent["samples"]
-        latent_image = comfy.sample.fix_empty_latent_channels(model, latent_image)
+        latent_image = comfy.sample.fix_empty_latent_channels(
+            model,
+            latent_image,
+            latent.get("downscale_ratio_spacial", None),
+            latent.get("downscale_ratio_temporal", None),
+        )
 
         noise_mask = None
         if "noise_mask" in latent:
@@ -238,6 +243,8 @@ class easySampler:
                                       callback=callback,
                                       disable_pbar=disable_pbar, seed=seed)
         out = latent.copy()
+        out.pop("downscale_ratio_spacial", None)
+        out.pop("downscale_ratio_temporal", None)
         out["samples"] = samples
         return out
 
@@ -248,6 +255,12 @@ class easySampler:
         noise_device = 'cpu' if noise_device == 'CPU' else device
 
         latent_image = latent["samples"]
+        latent_image = comfy.sample.fix_empty_latent_channels(
+            model,
+            latent_image,
+            latent.get("downscale_ratio_spacial", None),
+            latent.get("downscale_ratio_temporal", None),
+        )
 
         if disable_noise:
             noise = torch.zeros(latent_image.size(), dtype=latent_image.dtype, layout=latent_image.layout, device=noise_device)
@@ -280,6 +293,8 @@ class easySampler:
                denoise_mask=noise_mask, callback=callback, disable_pbar=disable_pbar, seed=seed)
 
         out = latent.copy()
+        out.pop("downscale_ratio_spacial", None)
+        out.pop("downscale_ratio_temporal", None)
         out["samples"] = samples
         return out
 
@@ -287,7 +302,12 @@ class easySampler:
         latent = latent_image
         latent_image = latent["samples"]
         latent = latent.copy()
-        latent_image = comfy.sample.fix_empty_latent_channels(guider.model_patcher, latent_image)
+        latent_image = comfy.sample.fix_empty_latent_channels(
+            guider.model_patcher,
+            latent_image,
+            latent.get("downscale_ratio_spacial", None),
+            latent.get("downscale_ratio_temporal", None),
+        )
         latent["samples"] = latent_image
 
         device = comfy.model_management.get_torch_device()
@@ -331,9 +351,13 @@ class easySampler:
         samples = samples.to(comfy.model_management.intermediate_device())
 
         out = latent.copy()
+        out.pop("downscale_ratio_spacial", None)
+        out.pop("downscale_ratio_temporal", None)
         out["samples"] = samples
         if "x0" in x0_output:
             out_denoised = latent.copy()
+            out_denoised.pop("downscale_ratio_spacial", None)
+            out_denoised.pop("downscale_ratio_temporal", None)
             out_denoised["samples"] = guider.model_patcher.model.process_latent_out(x0_output["x0"].cpu())
         else:
             out_denoised = out
