@@ -50,6 +50,7 @@ Double-click install.bat to install the required dependencies
 
 **v1.4.2**
 
+- Fix Easy-Use samplers producing 2× output size on Flux2-format latents (e.g. MOSS-Image) by passing `downscale_ratio_spacial` / `downscale_ratio_temporal` to `fix_empty_latent_channels` #1055
 - Add Anima and Krea2 support with `easy diffusionModelLoader` and `easy XYInputs: DiffusionModel` #1033
 - Add `easy PassOrNone` with an optional `default` input and matching input/output types; improve `easy isNone` descriptions and tooltips #1035 #1038 #1050
 - Fix disabled Alt+1–9 template shortcuts still blocking browser shortcuts #1039
