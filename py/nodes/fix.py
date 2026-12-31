@@ -474,7 +474,7 @@ class detailerFix:
         feather = pipe["detail_fix_settings"]["feather"] if "feather" in pipe["detail_fix_settings"] else 5
         crop_factor = pipe["detail_fix_settings"]["crop_factor"] if "crop_factor" in pipe["detail_fix_settings"] else 3.0
         drop_size = pipe["detail_fix_settings"]["drop_size"] if "drop_size" in pipe["detail_fix_settings"] else 10
-        refiner_ratio = pipe["detail_fix_settings"]["refiner_ratio"] if "refiner_ratio" in pipe else 0.2
+        refiner_ratio = pipe["detail_fix_settings"]["refiner_ratio"] if "refiner_ratio" in pipe["detail_fix_settings"] else 0.2
         batch_size = pipe["detail_fix_settings"]["batch_size"] if "batch_size" in pipe["detail_fix_settings"] else 1
         noise_mask = pipe["detail_fix_settings"]["noise_mask"] if "noise_mask" in pipe["detail_fix_settings"] else None
         force_inpaint = pipe["detail_fix_settings"]["force_inpaint"] if "force_inpaint" in pipe["detail_fix_settings"] else False
@@ -487,16 +487,16 @@ class detailerFix:
         # 细节修复初始时间
         start_time = int(time.time() * 1000)
         if "mask_settings" in pipe:
-            mask_mode = pipe['mask_settings']["mask_mode"] if "inpaint_model" in pipe['mask_settings'] else True
+            mask_mode = pipe['mask_settings']["mask_mode"] if "mask_mode" in pipe['mask_settings'] else True
             inpaint_model = pipe['mask_settings']["inpaint_model"] if "inpaint_model" in pipe['mask_settings'] else False
             noise_mask_feather = pipe['mask_settings']["noise_mask_feather"] if "noise_mask_feather" in pipe['mask_settings'] else 20
-            cls = ALL_NODE_CLASS_MAPPINGS["MaskDetailerPipe"]
             if "MaskDetailerPipe" not in ALL_NODE_CLASS_MAPPINGS:
                 raise Exception(f"[ERROR] To use MaskDetailerPipe, you need to install 'Impact Pack'")
+            cls = ALL_NODE_CLASS_MAPPINGS["MaskDetailerPipe"]
             basic_pipe = (model, clip, vae, positive, negative)
             result_img, result_cropped_enhanced, result_cropped_enhanced_alpha, basic_pipe, refiner_basic_pipe_opt = cls().doit(image, mask, basic_pipe, guide_size, guide_size_for, max_size, mask_mode,
              seed, steps, cfg, sampler_name, scheduler, denoise,
-             feather, crop_factor, drop_size, refiner_ratio, batch_size, cycle=1,
+             feather, crop_factor, drop_size, refiner_ratio, batch_size, cycle=cycle,
              refiner_basic_pipe_opt=None, detailer_hook=None, inpaint_model=inpaint_model, noise_mask_feather=noise_mask_feather)
             result_mask = mask
             result_cnet_images = ()
@@ -511,7 +511,7 @@ class detailerFix:
                 raise Exception(f"[ERROR] To use FaceDetailer, you need to install 'Impact Pack'")
             cls = ALL_NODE_CLASS_MAPPINGS["FaceDetailer"]
 
-            result_img, result_cropped_enhanced, result_cropped_enhanced_alpha, result_mask, pipe, result_cnet_images = cls().doit(
+            result_img, result_cropped_enhanced, result_cropped_enhanced_alpha, result_mask, _detailer_pipe, result_cnet_images = cls().doit(
                 image, model, clip, vae, guide_size, guide_size_for, max_size, seed, steps, cfg, sampler_name,
                 scheduler,
                 positive, negative, denoise, feather, noise_mask, force_inpaint,
@@ -527,7 +527,6 @@ class detailerFix:
         spent_time = 'Fix:' + str((end_time - start_time) / 1000) + '"'
 
         results = easySave(result_img, save_prefix, image_output, prompt, extra_pnginfo)
-        sampler.update_value_by_id("results", my_unique_id, results)
 
         # Clean loaded_objects
         easyCache.update_loaded_objects(prompt)
@@ -553,8 +552,6 @@ class detailerFix:
         }
         if "mask_settings" in pipe:
             new_pipe["mask_settings"] = pipe["mask_settings"]
-
-        sampler.update_value_by_id("pipe_line", my_unique_id, new_pipe)
 
         del bbox_segm_pipe
         del sam_pipe
