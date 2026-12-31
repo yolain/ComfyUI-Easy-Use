@@ -40,7 +40,10 @@ class pipeIn:
 
     CATEGORY = "EasyUse/Pipe"
 
-    def flush(self, pipe=None, model=None, pos=None, neg=None, latent=None, vae=None, clip=None, image=None, xyplot=None, my_unique_id=None):
+    def flush(self, pipe=None, model=None, pos=None, neg=None, latent=None, vae=None, clip=None, image=None, xyPlot=None, xyplot=None, my_unique_id=None):
+        if pipe is None:
+            pipe = {"loader_settings": {"positive": "", "negative": "", "xyplot": None}}
+        loader_settings = pipe.get("loader_settings") or {"positive": "", "negative": "", "xyplot": None}
 
         model = model if model is not None else pipe.get("model")
         if model is None:
@@ -54,26 +57,24 @@ class pipeIn:
         vae = vae if vae is not None else pipe.get("vae")
         if vae is None:
             log_node_warn(f'pipeIn[{my_unique_id}]', "VAE missing from pipeLine")
-        clip = clip if clip is not None else pipe.get("clip") if pipe is not None and "clip" in pipe else None
+        clip = clip if clip is not None else pipe.get("clip")
         # if clip is None:
         #     log_node_warn(f'pipeIn[{my_unique_id}]', "Clip missing from pipeLine")
         if latent is not None:
             samples = latent
         elif image is None:
-            samples = pipe.get("samples") if pipe is not None else None
-            image = pipe.get("images") if pipe is not None else None
+            samples = pipe.get("samples")
+            image = pipe.get("images")
         elif image is not None:
-            if pipe is None:
-                batch_size = 1
+            batch_size = loader_settings.get("batch_size", 1)
+            if vae is not None:
+                samples = {"samples": vae.encode(image[:, :, :, :3])}
+                samples = RepeatLatentBatch().repeat(samples, batch_size)[0]
             else:
-                batch_size = pipe["loader_settings"]["batch_size"] if "batch_size" in pipe["loader_settings"] else 1
-            samples = {"samples": vae.encode(image[:, :, :, :3])}
-            samples = RepeatLatentBatch().repeat(samples, batch_size)[0]
+                samples = pipe.get("samples")
 
-        if pipe is None:
-            pipe = {"loader_settings": {"positive": "", "negative": "", "xyplot": None}}
-
-        xyplot = xyplot if xyplot is not None else pipe['loader_settings']['xyplot'] if xyplot in pipe['loader_settings'] else None
+        xyplot = xyPlot if xyPlot is not None else xyplot
+        xyplot = xyplot if xyplot is not None else loader_settings.get("xyplot")
 
         new_pipe = {
             **pipe,
@@ -85,10 +86,10 @@ class pipeIn:
 
             "samples": samples,
             "images": image,
-            "seed": pipe.get('seed') if pipe is not None and "seed" in pipe else None,
+            "seed": pipe.get('seed'),
 
             "loader_settings": {
-                **pipe["loader_settings"],
+                **loader_settings,
                 "xyplot": xyplot
             }
         }
@@ -172,60 +173,64 @@ class pipeEdit:
     CATEGORY = "EasyUse/Pipe"
 
     def edit(self, clip_skip, optional_positive, positive_token_normalization, positive_weight_interpretation, optional_negative, negative_token_normalization, negative_weight_interpretation, a1111_prompt_style, conditioning_mode, average_strength, old_cond_start, old_cond_end, new_cond_start, new_cond_end, pipe=None, model=None, pos=None, neg=None, latent=None, vae=None, clip=None, image=None, my_unique_id=None, prompt=None):
+        if pipe is None:
+            pipe = {"loader_settings": {"positive": "", "negative": "", "xyplot": None}}
+        loader_settings = {**(pipe.get("loader_settings") or {"positive": "", "negative": "", "xyplot": None})}
 
         model = model if model is not None else pipe.get("model")
         if model is None:
-            log_node_warn(f'pipeIn[{my_unique_id}]', "Model missing from pipeLine")
+            log_node_warn(f'pipeEdit[{my_unique_id}]', "Model missing from pipeLine")
         vae = vae if vae is not None else pipe.get("vae")
         if vae is None:
-            log_node_warn(f'pipeIn[{my_unique_id}]', "VAE missing from pipeLine")
+            log_node_warn(f'pipeEdit[{my_unique_id}]', "VAE missing from pipeLine")
         clip = clip if clip is not None else pipe.get("clip")
         if clip is None:
-            log_node_warn(f'pipeIn[{my_unique_id}]', "Clip missing from pipeLine")
+            log_node_warn(f'pipeEdit[{my_unique_id}]', "Clip missing from pipeLine")
         if image is None:
-            image = pipe.get("images") if pipe is not None else None
+            image = pipe.get("images")
             samples = latent if latent is not None else pipe.get("samples")
             if samples is None:
-                log_node_warn(f'pipeIn[{my_unique_id}]', "Latent missing from pipeLine")
+                log_node_warn(f'pipeEdit[{my_unique_id}]', "Latent missing from pipeLine")
         else:
-            batch_size = pipe["loader_settings"]["batch_size"] if "batch_size" in pipe["loader_settings"] else 1
-            samples = {"samples": vae.encode(image[:, :, :, :3])}
-            samples = RepeatLatentBatch().repeat(samples, batch_size)[0]
+            batch_size = loader_settings.get("batch_size", 1)
+            if vae is not None:
+                samples = {"samples": vae.encode(image[:, :, :, :3])}
+                samples = RepeatLatentBatch().repeat(samples, batch_size)[0]
+            else:
+                samples = latent if latent is not None else pipe.get("samples")
 
-        pipe_lora_stack = pipe.get("lora_stack") if pipe is not None and "lora_stack" in pipe else []
+        pipe_lora_stack = pipe.get("lora_stack") or []
 
-        steps = pipe["loader_settings"]["steps"] if "steps" in pipe["loader_settings"] else 1
+        steps = loader_settings.get("steps", 1)
         if pos is None and optional_positive != '':
             pos, positive_wildcard_prompt, model, clip = prompt_to_cond('positive', model, clip, clip_skip,
                                                                         pipe_lora_stack, optional_positive, positive_token_normalization,positive_weight_interpretation,
                                                                         a1111_prompt_style, my_unique_id, prompt, easyCache, True, steps)
-            pos = set_cond(pipe['positive'], pos, conditioning_mode, average_strength, old_cond_start, old_cond_end, new_cond_start, new_cond_end)
-            pipe['loader_settings']['positive'] = positive_wildcard_prompt
-            pipe['loader_settings']['positive_token_normalization'] = positive_token_normalization
-            pipe['loader_settings']['positive_weight_interpretation'] = positive_weight_interpretation
+            pos = set_cond(pipe.get('positive'), pos, conditioning_mode, average_strength, old_cond_start, old_cond_end, new_cond_start, new_cond_end)
+            loader_settings['positive'] = positive_wildcard_prompt
+            loader_settings['positive_token_normalization'] = positive_token_normalization
+            loader_settings['positive_weight_interpretation'] = positive_weight_interpretation
             if a1111_prompt_style:
-                pipe['loader_settings']['a1111_prompt_style'] = True
-        else:
+                loader_settings['a1111_prompt_style'] = True
+        elif pos is None:
             pos = pipe.get("positive")
             if pos is None:
-                log_node_warn(f'pipeIn[{my_unique_id}]', "Pos Conditioning missing from pipeLine")
+                log_node_warn(f'pipeEdit[{my_unique_id}]', "Pos Conditioning missing from pipeLine")
 
         if neg is None and optional_negative != '':
             neg, negative_wildcard_prompt, model, clip = prompt_to_cond("negative", model, clip, clip_skip, pipe_lora_stack, optional_negative,
                                                       negative_token_normalization, negative_weight_interpretation,
                                                       a1111_prompt_style, my_unique_id, prompt, easyCache, True, steps)
-            neg = set_cond(pipe['negative'], neg, conditioning_mode, average_strength, old_cond_start, old_cond_end, new_cond_start, new_cond_end)
-            pipe['loader_settings']['negative'] = negative_wildcard_prompt
-            pipe['loader_settings']['negative_token_normalization'] = negative_token_normalization
-            pipe['loader_settings']['negative_weight_interpretation'] = negative_weight_interpretation
+            neg = set_cond(pipe.get('negative'), neg, conditioning_mode, average_strength, old_cond_start, old_cond_end, new_cond_start, new_cond_end)
+            loader_settings['negative'] = negative_wildcard_prompt
+            loader_settings['negative_token_normalization'] = negative_token_normalization
+            loader_settings['negative_weight_interpretation'] = negative_weight_interpretation
             if a1111_prompt_style:
-                pipe['loader_settings']['a1111_prompt_style'] = True
-        else:
+                loader_settings['a1111_prompt_style'] = True
+        elif neg is None:
             neg = pipe.get("negative")
             if neg is None:
-                log_node_warn(f'pipeIn[{my_unique_id}]', "Neg Conditioning missing from pipeLine")
-        if pipe is None:
-            pipe = {"loader_settings": {"positive": "", "negative": "", "xyplot": None}}
+                log_node_warn(f'pipeEdit[{my_unique_id}]', "Neg Conditioning missing from pipeLine")
 
         new_pipe = {
             **pipe,
@@ -237,14 +242,12 @@ class pipeEdit:
 
             "samples": samples,
             "images": image,
-            "seed": pipe.get('seed') if pipe is not None and "seed" in pipe else None,
-            "loader_settings":{
-                **pipe["loader_settings"]
-            }
+            "seed": pipe.get('seed'),
+            "loader_settings": loader_settings,
         }
         del pipe
 
-        return (new_pipe, model,pos, neg, latent, vae, clip, image)
+        return (new_pipe, model, pos, neg, samples, vae, clip, image)
 
 # 编辑节点束提示词
 class pipeEditPrompt:
