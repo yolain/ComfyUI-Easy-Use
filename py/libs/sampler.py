@@ -85,6 +85,11 @@ class easySampler:
         creates random noise given a latent image and a seed.
         optional arg skip can be used to skip and discard x number of noise generations for a given seed
         """
+        is_cpu = isinstance(noise_device, str) and noise_device.lower() == "cpu"
+        if is_cpu:
+            noise_device = "cpu"
+            if (variation_strength is None or variation_strength == 0) and incremental_seed_mode == "comfy":
+                return comfy.sample.prepare_noise(latent_image, seed, noise_inds)
 
         latent_size = latent_image.size()
         latent_size_1batch = [1] + list(latent_size[1:])
@@ -97,8 +102,8 @@ class easySampler:
                 torch.cuda.manual_seed(variation_seed)
                 variation_generator = None
 
-            variation_latent = torch.randn(latent_size_1batch, dtype=latent_image.dtype, layout=latent_image.layout,
-                                           generator=variation_generator, device=noise_device)
+            variation_latent = torch.randn(latent_size_1batch, dtype=torch.float32, layout=latent_image.layout,
+                                           generator=variation_generator, device=noise_device).to(dtype=latent_image.dtype)
         else:
             variation_latent = None
 
@@ -127,8 +132,8 @@ class easySampler:
                     torch.cuda.manual_seed(seed + i)
                     generator = None
 
-                latent = torch.randn(latent_size_1batch, dtype=latent_image.dtype, layout=latent_image.layout,
-                                     generator=generator, device=noise_device)
+                latent = torch.randn(latent_size_1batch, dtype=torch.float32, layout=latent_image.layout,
+                                     generator=generator, device=noise_device).to(dtype=latent_image.dtype)
 
                 latent = apply_variation(latent)
 
@@ -151,8 +156,8 @@ class easySampler:
                     torch.cuda.manual_seed(seed)
                     generator = None
 
-                latent = torch.randn(latent_size_1batch, dtype=latent_image.dtype, layout=latent_image.layout,
-                                     generator=generator, device=noise_device)
+                latent = torch.randn(latent_size_1batch, dtype=torch.float32, layout=latent_image.layout,
+                                     generator=generator, device=noise_device).to(dtype=latent_image.dtype)
 
                 step = float(incremental_seed_mode[18:])
                 latent = apply_variation(latent, step * i)
@@ -172,55 +177,60 @@ class easySampler:
             generator = None
 
         if noise_inds is None:
-            latents = torch.randn(latent_image.size(), dtype=latent_image.dtype, layout=latent_image.layout,
-                                  generator=generator, device=noise_device)
+            latents = torch.randn(latent_image.size(), dtype=torch.float32, layout=latent_image.layout,
+                                  generator=generator, device=noise_device).to(dtype=latent_image.dtype)
             latents = apply_variation(latents)
             return latents
 
         unique_inds, inverse = np.unique(noise_inds, return_inverse=True)
         noises = []
         for i in range(unique_inds[-1] + 1):
-            noise = torch.randn([1] + list(latent_image.size())[1:], dtype=latent_image.dtype,
+            noise = torch.randn([1] + list(latent_image.size())[1:], dtype=torch.float32,
                                 layout=latent_image.layout,
-                                generator=generator, device=noise_device)
+                                generator=generator, device=noise_device).to(dtype=latent_image.dtype)
             if i in unique_inds:
                 noises.append(noise)
         noises = [noises[i] for i in inverse]
         noises = torch.cat(noises, axis=0)
         return noises
 
+    @staticmethod
+    def _prepare_callback(model, steps, preview_latent, x0_output=None):
+        if preview_latent:
+            if x0_output is not None:
+                return latent_preview.prepare_callback(model, steps, x0_output)
+            return latent_preview.prepare_callback(model, steps)
+
+        pbar = comfy.utils.ProgressBar(steps)
+
+        def callback(step, x0, x, total_steps):
+            if x0_output is not None:
+                x0_output["x0"] = x0
+            pbar.update_absolute(step + 1, total_steps, None)
+
+        return callback
+
     def common_ksampler(self, model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, denoise=1.0,
                         disable_noise=False, start_step=None, last_step=None, force_full_denoise=False,
                         preview_latent=True, disable_pbar=False, noise_device='CPU'):
         device = comfy.model_management.get_torch_device()
-        noise_device = 'cpu' if noise_device == 'CPU' else device
+        noise_device = 'cpu' if isinstance(noise_device, str) and noise_device.lower() == 'cpu' else device
         latent_image = latent["samples"]
-        latent_image = comfy.sample.fix_empty_latent_channels(model, latent_image)
+        latent_image = comfy.sample.fix_empty_latent_channels(
+            model,
+            latent_image,
+            latent.get("downscale_ratio_spacial", None),
+            latent.get("downscale_ratio_temporal", None),
+        )
 
         noise_mask = None
         if "noise_mask" in latent:
             noise_mask = latent["noise_mask"]
 
-        preview_format = "JPEG"
-        if preview_format not in ["JPEG", "PNG"]:
-            preview_format = "JPEG"
-
-        previewer = False
-
-        if preview_latent:
-            previewer = latent_preview.get_previewer(device, model.model.latent_format)
-
-        pbar = comfy.utils.ProgressBar(steps)
-
-        def callback(step, x0, x, total_steps):
-            preview_bytes = None
-            if previewer:
-                preview_bytes = previewer.decode_latent_to_preview_image(preview_format, x0)
-            pbar.update_absolute(step + 1, total_steps, preview_bytes)
+        callback = self._prepare_callback(model, steps, preview_latent)
 
         if disable_noise:
-            noise = torch.zeros(latent_image.size(), dtype=latent_image.dtype, layout=latent_image.layout,
-                                device=noise_device)
+            noise = comfy.sample.prepare_empty_noise(latent_image)
         else:
             batch_inds = latent["batch_index"] if "batch_index" in latent else None
             noise = self.prepare_noise(latent_image, seed, batch_inds, noise_device=noise_device)
@@ -228,7 +238,8 @@ class easySampler:
         #######################################################################################
         # add model patch
         # brushnet
-        add_model_patch(model)
+        if "brushnet" in ((model.model_options.get("transformer_options") or {}).get("model_patch") or {}):
+            add_model_patch(model)
         #######################################################################################
         samples = comfy.sample.sample(model, noise, steps, cfg, sampler_name, scheduler, positive, negative,
                                       latent_image,
@@ -238,6 +249,8 @@ class easySampler:
                                       callback=callback,
                                       disable_pbar=disable_pbar, seed=seed)
         out = latent.copy()
+        out.pop("downscale_ratio_spacial", None)
+        out.pop("downscale_ratio_temporal", None)
         out["samples"] = samples
         return out
 
@@ -245,12 +258,18 @@ class easySampler:
                         disable_noise=False, preview_latent=True,  disable_pbar=False, noise_device='CPU'):
 
         device = comfy.model_management.get_torch_device()
-        noise_device = 'cpu' if noise_device == 'CPU' else device
+        noise_device = 'cpu' if isinstance(noise_device, str) and noise_device.lower() == 'cpu' else device
 
         latent_image = latent["samples"]
+        latent_image = comfy.sample.fix_empty_latent_channels(
+            model,
+            latent_image,
+            latent.get("downscale_ratio_spacial", None),
+            latent.get("downscale_ratio_temporal", None),
+        )
 
         if disable_noise:
-            noise = torch.zeros(latent_image.size(), dtype=latent_image.dtype, layout=latent_image.layout, device=noise_device)
+            noise = comfy.sample.prepare_empty_noise(latent_image)
         else:
             batch_inds = latent["batch_index"] if "batch_index" in latent else None
             noise = self.prepare_noise(latent_image, seed, batch_inds, noise_device=noise_device)
@@ -259,27 +278,14 @@ class easySampler:
         if "noise_mask" in latent:
             noise_mask = latent["noise_mask"]
 
-        preview_format = "JPEG"
-        if preview_format not in ["JPEG", "PNG"]:
-            preview_format = "JPEG"
+        callback = self._prepare_callback(model, steps, preview_latent)
 
-        previewer = False
-
-        if preview_latent:
-            previewer = latent_preview.get_previewer(device, model.model.latent_format)
-
-        pbar = comfy.utils.ProgressBar(steps)
-
-        def callback(step, x0, x, total_steps):
-            preview_bytes = None
-            if previewer:
-                preview_bytes = previewer.decode_latent_to_preview_image(preview_format, x0)
-            pbar.update_absolute(step + 1, total_steps, preview_bytes)
-
-        samples = comfy.samplers.sample(model, noise, positive, negative, cfg, device, _sampler, sigmas, latent_image=latent_image, model_options=model.model_options,
-               denoise_mask=noise_mask, callback=callback, disable_pbar=disable_pbar, seed=seed)
+        samples = comfy.sample.sample_custom(model, noise, cfg, _sampler, sigmas, positive, negative, latent_image,
+               noise_mask=noise_mask, callback=callback, disable_pbar=disable_pbar, seed=seed)
 
         out = latent.copy()
+        out.pop("downscale_ratio_spacial", None)
+        out.pop("downscale_ratio_temporal", None)
         out["samples"] = samples
         return out
 
@@ -287,14 +293,19 @@ class easySampler:
         latent = latent_image
         latent_image = latent["samples"]
         latent = latent.copy()
-        latent_image = comfy.sample.fix_empty_latent_channels(guider.model_patcher, latent_image)
+        latent_image = comfy.sample.fix_empty_latent_channels(
+            guider.model_patcher,
+            latent_image,
+            latent.get("downscale_ratio_spacial", None),
+            latent.get("downscale_ratio_temporal", None),
+        )
         latent["samples"] = latent_image
 
         device = comfy.model_management.get_torch_device()
         noise_device = device if add_noise == 'enable (GPU=A1111)' else 'cpu'
 
         if add_noise == 'disable':
-            noise = torch.zeros(latent_image.shape, dtype=latent_image.dtype, layout=latent_image.layout, device="cpu")
+            noise = comfy.sample.prepare_empty_noise(latent_image)
         else:
             batch_inds = latent["batch_index"] if "batch_index" in latent else None
             noise = self.prepare_noise(latent_image, seed, batch_inds, noise_device=noise_device)
@@ -304,26 +315,9 @@ class easySampler:
             noise_mask = latent["noise_mask"]
 
         x0_output = {}
-        previewer = False
-
         model = guider.model_patcher
         steps = sigmas.shape[-1] - 1
-        if preview_latent:
-            previewer = latent_preview.get_previewer(model.load_device, model.model.latent_format)
-
-        pbar = comfy.utils.ProgressBar(steps)
-
-        preview_format = "JPEG"
-        if preview_format not in ["JPEG", "PNG"]:
-            preview_format = "JPEG"
-        def callback(step, x0, x, total_steps):
-            if x0_output is not None:
-                x0_output["x0"] = x0
-
-            preview_bytes = None
-            if previewer:
-                preview_bytes = previewer.decode_latent_to_preview_image(preview_format, x0)
-            pbar.update_absolute(step + 1, total_steps, preview_bytes)
+        callback = self._prepare_callback(model, steps, preview_latent, x0_output=x0_output)
 
         disable_pbar = not comfy.utils.PROGRESS_BAR_ENABLED
         samples = guider.sample(noise, latent_image, sampler, sigmas, denoise_mask=noise_mask,
@@ -331,9 +325,13 @@ class easySampler:
         samples = samples.to(comfy.model_management.intermediate_device())
 
         out = latent.copy()
+        out.pop("downscale_ratio_spacial", None)
+        out.pop("downscale_ratio_temporal", None)
         out["samples"] = samples
         if "x0" in x0_output:
             out_denoised = latent.copy()
+            out_denoised.pop("downscale_ratio_spacial", None)
+            out_denoised.pop("downscale_ratio_temporal", None)
             out_denoised["samples"] = guider.model_patcher.model.process_latent_out(x0_output["x0"].cpu())
         else:
             out_denoised = out
