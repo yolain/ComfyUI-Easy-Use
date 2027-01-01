@@ -1672,9 +1672,16 @@ class imageCropFromMask:
         resize_transform = Resize((new_height, new_width))
         resized_img = resize_transform(cropped_img.permute(2, 0, 1))
 
-        # Perform the center crop to the desired size
-        crop_transform = CenterCrop((self.max_bbox_height, self.max_bbox_width))  # swap the order here if necessary
-        cropped_resized_img = crop_transform(resized_img)
+        # Perform the center crop to the desired size. When the box was clipped by the edge of the image, the crop is
+        # smaller than that size, and CenterCrop would pad it with black borders, which imageUncropFromBBOX would then
+        # scale into the clipped bbox. Keep the crop as it is in that case.
+        # A batch is stacked into one tensor, so its frames keep the padding that gives them one size.
+        single_image = len(masks) == 1
+        if single_image and (resized_img.shape[-2] < self.max_bbox_height or resized_img.shape[-1] < self.max_bbox_width):
+          cropped_resized_img = resized_img
+        else:
+          crop_transform = CenterCrop((self.max_bbox_height, self.max_bbox_width))  # swap the order here if necessary
+          cropped_resized_img = crop_transform(resized_img)
 
         cropped_images.append(cropped_resized_img.permute(1, 2, 0))
 
